@@ -1,0 +1,76 @@
+{
+  "name": "02 - Cloud LLM Structured Extraction",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "structured-extraction",
+        "responseMode": "onReceived",
+        "options": {}
+      },
+      "id": "webhook-trigger",
+      "name": "Webhook Trigger",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [220, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.anthropic.com/v1/messages",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "x-api-key", "value": "={{ $env.ANTHROPIC_API_KEY }}" },
+            { "name": "anthropic-version", "value": "2023-06-01" }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ model: 'claude-3-5-sonnet-latest', max_tokens: 1024, system: 'Extract structured line items and return strict JSON only.', messages: [{ role: 'user', content: $json.body.content || '' }] }) }}"
+      },
+      "id": "claude-request",
+      "name": "Claude Messages API",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [480, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "const text = ($input.first().json.content?.[0]?.text || '{}').replace(/^```json\\s*|```$/g, '').trim();\nlet parsed = {};\nlet valid = false;\ntry {\n  parsed = JSON.parse(text);\n  valid = Array.isArray(parsed.items);\n} catch (e) {\n  parsed = { error: e.message };\n}\nreturn [{ json: { valid, data: parsed } }];"
+      },
+      "id": "parse-strip",
+      "name": "Strip Fences and Validate",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [740, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.TARGET_CALLBACK_URL }}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json) }}"
+      },
+      "id": "dispatch-callback",
+      "name": "Dispatch Callback",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [980, 300]
+    }
+  ],
+  "connections": {
+    "Webhook Trigger": {
+      "main": [[{ "node": "Claude Messages API", "type": "main", "index": 0 }]]
+    },
+    "Claude Messages API": {
+      "main": [[{ "node": "Strip Fences and Validate", "type": "main", "index": 0 }]]
+    },
+    "Strip Fences and Validate": {
+      "main": [[{ "node": "Dispatch Callback", "type": "main", "index": 0 }]]
+    }
+  },
+  "active": false,
+  "settings": { "executionOrder": "v1" }
+}
