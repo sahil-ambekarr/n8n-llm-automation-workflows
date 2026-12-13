@@ -1,0 +1,69 @@
+{
+  "name": "03 - CRM Lead Enrichment Router",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "lead-scoring",
+        "responseMode": "onReceived",
+        "options": {}
+      },
+      "id": "lead-webhook",
+      "name": "Inbound Lead Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [220, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ ($env.OLLAMA_BASE_URL || 'http://localhost:11434') + '/api/chat' }}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ model: $env.OLLAMA_MODEL || 'llama3.1:8b', format: 'json', stream: false, messages: [{ role: 'system', content: 'Score B2B lead intent from 0-100 and return JSON: {score: number, tier: \"hot\"|\"warm\"|\"cold\", reason: string}.' }, { role: 'user', content: JSON.stringify($json.body || $json) }] }) }}"
+      },
+      "id": "score-lead",
+      "name": "Score Lead via Ollama",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [480, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "const raw = $input.first().json.message?.content || '{}';\nconst parsed = JSON.parse(raw);\nconst score = Number(parsed.score || 0);\nreturn [{ json: { score, tier: parsed.tier || 'cold', reason: parsed.reason || '', qualified: score >= 70 } }];"
+      },
+      "id": "normalize-score",
+      "name": "Normalize Lead Score",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [720, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.TARGET_CALLBACK_URL }}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json) }}"
+      },
+      "id": "crm-push",
+      "name": "Sync Score to CRM",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [960, 300]
+    }
+  ],
+  "connections": {
+    "Inbound Lead Webhook": {
+      "main": [[{ "node": "Score Lead via Ollama", "type": "main", "index": 0 }]]
+    },
+    "Score Lead via Ollama": {
+      "main": [[{ "node": "Normalize Lead Score", "type": "main", "index": 0 }]]
+    },
+    "Normalize Lead Score": {
+      "main": [[{ "node": "Sync Score to CRM", "type": "main", "index": 0 }]]
+    }
+  },
+  "active": false,
+  "settings": { "executionOrder": "v1" }
+}
