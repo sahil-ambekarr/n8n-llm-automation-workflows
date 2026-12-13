@@ -1,0 +1,7 @@
+{
+  "job_id": "job-2026-0042",
+  "source_system": "workflow-portal",
+  "document_type": "purchase_request",
+  "content": "Requesting 15 units of Industrial Ethernet Switch (SKU IES-800) for Warehouse B. Priority: high.",
+  "callback_url": "https://api.example.com/webhooks/llm-callback"
+}
