@@ -1,0 +1,119 @@
+{
+  "name": "01 - Ollama Document Triage",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "document-triage",
+        "responseMode": "onReceived",
+        "options": {}
+      },
+      "id": "webhook-trigger",
+      "name": "Webhook Trigger",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [220, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "const body = $input.first().json.body || $input.first().json;\nif (!body.job_id || !body.content) {\n  throw new Error('Missing required fields: job_id or content');\n}\nreturn [{\n  json: {\n    job_id: String(body.job_id).trim(),\n    document_type: String(body.document_type || 'general').trim(),\n    content: String(body.content).slice(0, 8000),\n    callback_url: body.callback_url || $env.TARGET_CALLBACK_URL\n  }\n}];"
+      },
+      "id": "sanitize-payload",
+      "name": "Sanitize Payload",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [440, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ ($env.OLLAMA_BASE_URL || 'http://localhost:11434') + '/api/chat' }}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ model: $env.OLLAMA_MODEL || 'llama3.1:8b', format: 'json', stream: false, messages: [{ role: 'system', content: 'Return ONLY JSON with keys: category, priority (low|medium|high), summary.' }, { role: 'user', content: $json.content }] }) }}"
+      },
+      "id": "ollama-request",
+      "name": "Ollama Chat Completion",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [680, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "const raw = $input.first().json.message?.content || '{}';\nlet parsed;\nlet valid = false;\ntry {\n  parsed = JSON.parse(raw);\n  valid = Boolean(parsed.category && parsed.priority && parsed.summary);\n} catch (err) {\n  parsed = { error: err.message, raw };\n}\nreturn [{ json: { job_id: $('Sanitize Payload').first().json.job_id, callback_url: $('Sanitize Payload').first().json.callback_url, valid, result: parsed } }];"
+      },
+      "id": "validate-json",
+      "name": "Validate JSON Output",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [920, 300]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "boolean": [
+            {
+              "value1": "={{ $json.valid }}",
+              "value2": true
+            }
+          ]
+        }
+      },
+      "id": "if-valid",
+      "name": "Is Valid Schema?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [1140, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $json.callback_url }}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ job_id: $json.job_id, status: 'completed', data: $json.result }) }}"
+      },
+      "id": "callback-success",
+      "name": "Push Result Callback",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1380, 200]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.ERROR_WEBHOOK_URL || $json.callback_url }}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ job_id: $json.job_id, status: 'validation_failed', error: $json.result }) }}"
+      },
+      "id": "callback-error",
+      "name": "Notify Validation Failure",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1380, 420]
+    }
+  ],
+  "connections": {
+    "Webhook Trigger": {
+      "main": [[{ "node": "Sanitize Payload", "type": "main", "index": 0 }]]
+    },
+    "Sanitize Payload": {
+      "main": [[{ "node": "Ollama Chat Completion", "type": "main", "index": 0 }]]
+    },
+    "Ollama Chat Completion": {
+      "main": [[{ "node": "Validate JSON Output", "type": "main", "index": 0 }]]
+    },
+    "Validate JSON Output": {
+      "main": [[{ "node": "Is Valid Schema?", "type": "main", "index": 0 }]]
+    },
+    "Is Valid Schema?": {
+      "main": [
+        [{ "node": "Push Result Callback", "type": "main", "index": 0 }],
+        [{ "node": "Notify Validation Failure", "type": "main", "index": 0 }]
+      ]
+    }
+  },
+  "active": false,
+  "settings": { "executionOrder": "v1" }
+}
